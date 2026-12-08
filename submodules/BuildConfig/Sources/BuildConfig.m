@@ -303,6 +303,24 @@ static void wgKeepReadableWhileLocked(NSArray<NSURL *> *directories, NSURL *root
 + (NSURL * _Nullable)appGroupContainerURLForAppGroup:(NSString * _Nonnull)appGroupName baseAppBundleId:(NSString * _Nonnull)baseAppBundleId {
     NSFileManager *fileManager = [NSFileManager defaultManager];
     NSURL *container = [fileManager containerURLForSecurityApplicationGroupIdentifier:appGroupName];
+    if (container == nil) {
+        // WRAITH: re-signed with a profile that has no app group at all (wildcard certificates): keep the data in
+        // this process's own container instead of stopping at launch. App extensions then cannot see the app's
+        // data (share sheet, widgets, notification previews), but the app itself works.
+        NSURL *support = [[fileManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
+        if (support == nil) {
+            return nil;
+        }
+        NSURL *url = [support URLByAppendingPathComponent:@"wg-no-app-group" isDirectory:YES];
+        if (![fileManager createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:nil]) {
+            return nil;
+        }
+        static dispatch_once_t localProtectionOnce;
+        dispatch_once(&localProtectionOnce, ^{
+            wgKeepReadableWhileLocked(@[support, url], url);
+        });
+        return url;
+    }
     // The flag belongs to the resolved group; make sure the resolution ran.
     BOOL borrowed = [[self appGroupNameForBaseAppBundleId:baseAppBundleId] isEqualToString:appGroupName] && wgAppGroupIsBorrowed;
     if (container == nil || !borrowed || baseAppBundleId.length == 0) {
